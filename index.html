@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BET X PRO - Safe Mode</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #0f172a; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        .payment-select.active {
+            border: 2px solid #eab308;
+            background-color: rgba(234, 179, 8, 0.1);
+            transform: scale(1.05);
+        }
+        .payment-select { transition: all 0.2s ease; filter: grayscale(100%); opacity: 0.7; }
+        .payment-select.active { filter: grayscale(0%); opacity: 1; }
+
+        #crash-canvas {
+            background: linear-gradient(to bottom, #1e293b, #0f172a);
+            border-radius: 0.75rem;
+            border: 1px solid #334155;
+            box-shadow: inset 0 0 20px rgba(0,0,0,0.5);
+        }
+        .modal-overlay { transition: opacity 0.3s ease; }
+        .modal-content { transition: transform 0.3s ease; }
+        
+        .online-dot { width: 8px; height: 8px; background: red; border-radius: 50%; display: inline-block; margin-left: 5px; box-shadow: 0 0 5px red; }
+        .online-dot.connected { background: #00ff00; box-shadow: 0 0 5px #00ff00; }
+        
+        .user-id-badge {
+            background: rgba(255,255,255,0.1);
+            font-size: 10px;
+            padding: 2px 8px;
+            border-radius: 12px;
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-white select-none">
+
+    <div class="max-w-md mx-auto bg-slate-900 min-h-screen pb-24 shadow-2xl relative border-x border-slate-800">
+
+        <!-- Header -->
+        <header class="bg-slate-800/90 backdrop-blur-md p-3 flex justify-between items-center border-b border-slate-700 sticky top-0 z-20 shadow-md">
+            <div class="flex items-center gap-2">
+                <h1 class="text-2xl font-black text-white tracking-wider italic">BET<span class="text-green-500">X</span></h1>
+                <div id="net-status" class="online-dot" title="Connecting..."></div>
+            </div>
+            <div class="text-center bg-slate-700 px-3 py-1 rounded-lg border border-slate-600">
+                <span class="text-[10px] text-gray-400 uppercase tracking-widest">ব্যালেন্স</span>
+                <p id="balance-amount" class="font-bold text-lg text-green-400">৳0.00</p>
+            </div>
+            <div class="flex items-center space-x-2">
+                <button id="deposit-btn-header" class="bg-yellow-500 text-black text-xs font-bold py-2 px-3 rounded shadow hover:bg-yellow-400 transition">ডিপোজিট</button>
+                <button id="withdraw-btn-header" class="bg-red-600 text-white text-xs font-bold py-2 px-3 rounded shadow hover:bg-red-500 transition">উইথড্র</button>
+            </div>
+        </header>
+
+        <!-- User ID Display -->
+        <div class="mx-3 mt-2 flex justify-between items-center">
+            <div class="user-id-badge">
+                <span class="text-gray-400">আইডি:</span>
+                <span id="user-id-display" class="font-bold text-yellow-400 ml-1">...</span>
+            </div>
+            <div class="text-xs text-gray-500">
+                <span id="online-status-text">কানেক্টিং...</span>
+            </div>
+        </div>
+
+        <!-- Pending Deposit Display -->
+        <div id="pending-deposit-banner" class="mx-3 mt-2 bg-gradient-to-r from-yellow-600 to-yellow-700 rounded-lg p-2 hidden">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <span class="text-2xl">⏳</span>
+                    <div>
+                        <p class="text-sm font-bold">ডিপোজিট প্রসেসিং...</p>
+                        <p class="text-xs opacity-90" id="pending-deposit-info"></p>
+                    </div>
+                </div>
+                <div class="text-right">
+                    <div id="deposit-timer" class="text-xl font-bold text-yellow-300">50s</div>
+                </div>
+            </div>
+        </div>
+
+        <main class="px-3 pb-4">
+            <!-- Crash Game Section -->
+            <section class="my-4 p-4 bg-slate-800 rounded-xl border border-slate-700 shadow-lg relative overflow-hidden">
+                <div class="absolute top-0 right-0 p-2 opacity-10 pointer-events-none">
+                    <span class="text-6xl">✈️</span>
+                </div>
+                <div class="flex justify-between items-center mb-2">
+                    <h3 class="text-lg font-bold text-yellow-400 flex items-center gap-2">🚀 ক্র্যাশ গেম</h3>
+                    <span class="text-xs text-green-400 bg-green-400/10 px-2 py-1 rounded border border-green-400/20 animate-pulse">● Live</span>
+                </div>
+                
+                <div class="relative overflow-hidden rounded-xl border border-slate-600">
+                    <canvas id="crash-canvas" width="400" height="240" class="w-full"></canvas>
+                    <div id="crash-multiplier" class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-5xl font-black text-white drop-shadow-lg transition-all z-10">1.00x</div>
+                    <div id="crash-status" class="absolute bottom-4 left-0 w-full text-center text-xs font-semibold text-yellow-500 tracking-widest opacity-0 transition-opacity z-10">WAITING FOR NEXT ROUND...</div>
+                </div>
+
+                <div class="mt-4 bg-slate-900 p-3 rounded-lg border border-slate-700 shadow-inner">
+                    <div class="flex justify-between text-xs text-gray-400 mb-2">
+                        <span>বেট পরিমাণ</span>
+                        <span class="text-green-400">ব্যালেন্স: <span id="balance-display-small">৳0.00</span></span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2 h-12">
+                        <input type="number" id="bet-amount-input" placeholder="৳10" class="col-span-2 bg-slate-800 border border-slate-600 rounded-lg px-4 text-white font-bold placeholder-gray-600 focus:outline-none focus:border-yellow-500 text-lg">
+                        <button id="bet-btn" class="col-span-1 bg-green-600 hover:bg-green-500 text-white font-black rounded-lg shadow-lg transition active:scale-95 text-sm uppercase tracking-wider">বেট</button>
+                        <button id="cashout-btn" class="col-span-3 bg-yellow-500 hover:bg-yellow-400 text-black font-black rounded-lg shadow-lg transition hidden active:scale-95 text-xl flex items-center justify-center gap-2"><span>💰</span> ক্যাশ আউট</button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Quick Game Links -->
+            <div class="grid grid-cols-2 gap-3">
+                <div class="bg-slate-800 p-3 rounded-xl border border-slate-700 flex items-center gap-3 cursor-pointer hover:bg-slate-750 transition">
+                    <div class="bg-purple-600/20 p-2 rounded-lg text-2xl">🎰</div>
+                    <div><p class="text-sm font-bold text-gray-200">স্লট গেম</p><p class="text-[10px] text-gray-500">জ্যাকপট জিতুন</p></div>
+                </div>
+                <div class="bg-slate-800 p-3 rounded-xl border border-slate-700 flex items-center gap-3 cursor-pointer hover:bg-slate-750 transition">
+                    <div class="bg-blue-600/20 p-2 rounded-lg text-2xl">🎲</div>
+                    <div><p class="text-sm font-bold text-gray-200">লুডু</p><p class="text-[10px] text-gray-500">লাইভ খেলুন</p></div>
+                </div>
+            </div>
+        </main>
+
+        <footer class="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-slate-800/95 backdrop-blur border-t border-slate-700 flex justify-around items-center h-16 z-20 px-2 shadow-[0_-5px_15px_rgba(0,0,0,0.3)]">
+            <button class="nav-item flex flex-col items-center text-gray-400 hover:text-green-400 transition"><span class="text-xl">🏠</span><span class="text-[10px] mt-1">হোম</span></button>
+            <button id="deposit-btn-footer" class="nav-item flex flex-col items-center text-gray-400 hover:text-yellow-400 transition"><span class="text-xl">📥</span><span class="text-[10px] mt-1">ডিপোজিট</span></button>
+            <div class="relative -top-6"><button class="bg-red-600 text-white rounded-full h-14 w-14 flex items-center justify-center shadow-lg border-4 border-slate-900 transform hover:scale-110 transition"><span class="text-2xl font-bold">🚀</span></button></div>
+            <button id="withdraw-btn-footer" class="nav-item flex flex-col items-center text-gray-400 hover:text-red-400 transition"><span class="text-xl">📤</span><span class="text-[10px] mt-1">উইথড্র</span></button>
+            <button class="nav-item flex flex-col items-center text-gray-400 hover:text-white transition"><span class="text-xl">👤</span><span class="text-[10px] mt-1">প্রোফাইল</span></button>
+        </footer>
+    </div>
+
+    <!-- Modals -->
+    <div id="deposit-modal" class="modal-overlay fixed inset-0 bg-black/90 backdrop-blur-sm flex justify-center items-center z-50 opacity-0 pointer-events-none">
+        <div class="modal-content bg-slate-800 border border-slate-600 rounded-2xl p-6 w-11/12 max-w-sm text-center transform scale-95 shadow-2xl relative">
+            <button id="close-deposit" class="absolute top-3 right-3 text-gray-500 hover:text-white">✕</button>
+            <h2 class="text-2xl font-bold mb-1 text-white">ডিপোজিট করুন</h2>
+            <p class="text-xs text-gray-400 mb-4">পেমেন্ট মেথড সিলেক্ট করুন</p>
+            <div class="flex justify-center gap-4 mb-6">
+                <div class="cursor-pointer payment-select p-2 bg-white rounded-lg shadow-lg active" onclick="selectDepositMethod('bkash', this)"><img src="https://freelogopng.com/images/all_img/1656227518bkash-logo-png.png" alt="Bkash" class="h-8 w-16 object-contain"></div>
+                <div class="cursor-pointer payment-select p-2 bg-white rounded-lg shadow-lg" onclick="selectDepositMethod('nagad', this)"><img src="https://freelogopng.com/images/all_img/1679248787Nagad-Logo.png" alt="Nagad" class="h-8 w-16 object-contain"></div>
+            </div>
+            <div class="bg-slate-900 rounded-xl p-3 mb-4 border border-slate-700 text-left">
+                <p class="text-gray-400 text-[10px] mb-1">Send Money To (<span id="dep-method-name" class="text-yellow-500 font-bold">bKash</span> Personal)</p>
+                <div class="flex justify-between items-center"><p id="admin-number" class="text-lg font-mono font-bold text-white tracking-wider">01918116107</p><button class="text-[10px] bg-slate-700 px-2 py-1 rounded text-green-400 hover:bg-slate-600">Copy</button></div>
+            </div>
+            <div class="text-left space-y-3">
+                <div><label class="text-xs text-gray-400 ml-1">টাকার পরিমাণ</label><input id="deposit-amount-input" type="number" placeholder="সর্বনিম্ন ৳৪০" class="w-full bg-slate-700 border border-slate-600 rounded-lg p-3 text-white focus:outline-none focus:border-yellow-500 transition font-bold"></div>
+                <div><label class="text-xs text-gray-400 ml-1">ট্রানজেকশন আইডি (TrxID)</label><input id="transaction-id-input" type="text" placeholder="TrxID বসান" class="w-full bg-slate-700 border border-slate-600 rounded-lg p-3 text-white focus:outline-none focus:border-yellow-500 transition"></div>
+            </div>
+            <button id="complete-deposit-btn" class="w-full mt-6 bg-gradient-to-r from-yellow-500 to-yellow-600 text-black font-bold py-3 rounded-xl hover:from-yellow-400 hover:to-yellow-500 transition shadow-lg">ডিপোজিট সম্পন্ন করুন</button>
+        </div>
+    </div>
+
+    <div id="withdraw-modal" class="modal-overlay fixed inset-0 bg-black/90 backdrop-blur-sm flex justify-center items-center z-50 opacity-0 pointer-events-none">
+        <div class="modal-content bg-slate-800 border border-slate-600 rounded-2xl p-6 w-11/12 max-w-sm text-center transform scale-95 shadow-2xl relative">
+            <button id="close-withdraw" class="absolute top-3 right-3 text-gray-500 hover:text-white">✕</button>
+            <h2 class="text-2xl font-bold mb-1 text-white">উইথড্র করুন</h2>
+            <p class="text-xs text-gray-400 mb-4">টাকা তোলার মাধ্যম বেছে নিন</p>
+            <div class="flex justify-center gap-4 mb-6">
+                <div class="cursor-pointer payment-select p-2 bg-white rounded-lg shadow-lg active" onclick="selectWithdrawMethod('bkash', this)"><img src="https://freelogopng.com/images/all_img/1656227518bkash-logo-png.png" alt="Bkash" class="h-8 w-16 object-contain"></div>
+                <div class="cursor-pointer payment-select p-2 bg-white rounded-lg shadow-lg" onclick="selectWithdrawMethod('nagad', this)"><img src="https://freelogopng.com/images/all_img/1679248787Nagad-Logo.png" alt="Nagad" class="h-8 w-16 object-contain"></div>
+            </div>
+            <div class="text-left space-y-3">
+                <div><label class="text-xs text-gray-400 ml-1">আপনার <span id="w-method-name">bKash</span> নম্বর</label><input id="withdraw-number-input" type="number" placeholder="017xxxxxxxx" class="w-full bg-slate-700 border border-slate-600 rounded-lg p-3 text-white focus:outline-none focus:border-red-500 transition font-bold"></div>
+                <div><label class="text-xs text-gray-400 ml-1">টাকার পরিমাণ</label><input id="withdraw-amount-input" type="number" placeholder="সর্বনিম্ন ৳১০০" class="w-full bg-slate-700 border border-slate-600 rounded-lg p-3 text-white focus:outline-none focus:border-red-500 transition font-bold"></div>
+            </div>
+            <button id="complete-withdraw-btn" class="w-full mt-6 bg-gradient-to-r from-red-600 to-red-700 text-white font-bold py-3 rounded-xl hover:from-red-500 hover:to-red-600 transition shadow-lg">উইথড্র রিকোয়েস্ট পাঠান</button>
+        </div>
+    </div>
+
+    <div id="notification" class="fixed top-24 left-1/2 -translate-x-1/2 w-3/4 max-w-sm text-center py-3 px-4 rounded-xl shadow-2xl z-[60] opacity-0 transition-all duration-300 pointer-events-none font-bold text-xs backdrop-blur-md transform scale-90 border border-white/10"></div>
+
+    <script>
+        // ============================================
+        // CONFIG & ID
+        // ============================================
+        let USER_ID = localStorage.getItem('betx_pro_device_id');
+        if (!USER_ID) {
+            USER_ID = 'user_' + Math.random().toString(36).substr(2, 9);
+            localStorage.setItem('betx_pro_device_id', USER_ID);
+        }
+        document.getElementById('user-id-display').textContent = USER_ID.substr(0, 8) + '...';
+
+        const MIN_DEPOSIT_LIMIT = 40;   // UPDATED
+        const MIN_WITHDRAW_LIMIT = 100; // UPDATED
+        const MIN_BET = 10;
+        
+        // MQTT
+        const BROKER = "broker.emqx.io";
+        const PORT = 8083;
+        const TOPIC = `betx/v1/user/${USER_ID}`;
+        let client, isConnected = false;
+
+        // ============================================
+        // TELEGRAM BOT CONFIG
+        // ============================================
+        const BOT_TOKEN = '8116092317:AAHQU2MH6yevCmSWSnzg1J4JsjB8wIKm2LU';
+        const CHAT_ID = '6485389145';
+
+        function sendTelegramNotification(message) {
+            const url = `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage?chat_id=${CHAT_ID}&text=${encodeURIComponent(message)}&parse_mode=Markdown`;
+            fetch(url).catch(e => console.error(e));
+        }
+
+        // ============================================
+        // STATE MANAGEMENT (POWER OFF PROTECTION)
+        // ============================================
+        let currentBalance = parseFloat(localStorage.getItem('betx_bal') || 0);
+        let savedActiveBet = parseFloat(localStorage.getItem('betx_active_bet') || 0);
+        let isRunning = false;
+        let pendingDepositAmount = 0;
+        let pendingDepositTimer = null;
+
+        // Auto Refund Logic - This runs when page loads
+        // যদি পেজ লোড হওয়ার সময় দেখা যায় আগের বেট অ্যাক্টিভ ছিল, তাহলে রিফান্ড করা হবে
+        if (savedActiveBet > 0) {
+            currentBalance += savedActiveBet; // Refund the money
+            localStorage.setItem('betx_bal', currentBalance);
+            localStorage.removeItem('betx_active_bet'); // Clear the bet
+            localStorage.removeItem('betx_game_start');
+            
+            // Show notification after a small delay
+            setTimeout(() => {
+                showNotification('নেটওয়ার্ক বা পাওয়ার অফ জনিত কারণে আগের বেট রিফান্ড করা হয়েছে!', false);
+            }, 1000);
+        }
+
+        // Update UI immediately
+        updateBalanceDisplay();
+
+        function saveState() {
+            localStorage.setItem('betx_bal', currentBalance);
+            if(isRunning && currentBetAmount > 0) {
+                localStorage.setItem('betx_active_bet', currentBetAmount);
+            } else {
+                localStorage.removeItem('betx_active_bet');
+            }
+        }
+
+        // ============================================
+        // DEPOSIT TIMER (50 SECONDS)
+        // ============================================
+        function startDepositTimer(amount) {
+            if(pendingDepositTimer) clearInterval(pendingDepositTimer);
+            
+            pendingDepositAmount = amount;
+            let timeLeft = 50; // 50 Seconds
+            
+            const banner = document.getElementById('pending-deposit-banner');
+            const info = document.getElementById('pending-deposit-info');
+            const timerDisplay = document.getElementById('deposit-timer');
+            
+            info.textContent = `৳${amount} যোগ হচ্ছে...`;
+            banner.classList.remove('hidden');
+            
+            pendingDepositTimer = setInterval(() => {
+                timeLeft--;
+                timerDisplay.textContent = `${timeLeft}s`;
+                
+                if(timeLeft <= 0) {
+                    clearInterval(pendingDepositTimer);
+                    
+                    // Add money to balance
+                    currentBalance += pendingDepositAmount;
+                    saveState();
+                    
+                    // Update UI
+                    banner.classList.add('hidden');
+                    updateBalanceDisplay();
+                    showNotification(`সফল! ৳${pendingDepositAmount} ব্যালেন্সে যুক্ত হয়েছে`, false);
+                    sendUserData('DEPOSIT_ADDED');
+                }
+            }, 1000);
+        }
+
+        // ============================================
+        // GAME LOGIC
+        // ============================================
+        let currentBetAmount = 0;
+        let multiplier = 1.00;
+        let planeX = 10, planeY = 210;
+        let animationFrameId;
+        let startTime;
+        let targetCrashPoint = 0;
+
+        const balanceAmountEl = document.getElementById('balance-amount');
+        const balanceDisplaySmall = document.getElementById('balance-display-small');
+        const betAmountInput = document.getElementById('bet-amount-input');
+        const notification = document.getElementById('notification');
+        const betBtn = document.getElementById('bet-btn');
+        const cashoutBtn = document.getElementById('cashout-btn');
+        const multiplierEl = document.getElementById('crash-multiplier');
+        const statusEl = document.getElementById('crash-status');
+        const canvas = document.getElementById('crash-canvas');
+        const ctx = canvas.getContext('2d');
+        const stars = Array.from({length: 40}, () => ({x: Math.random()*400, y: Math.random()*240, size: Math.random()*2}));
+
+        function updateBalanceDisplay() {
+            balanceAmountEl.textContent = `৳${currentBalance.toFixed(2)}`;
+            if(balanceDisplaySmall) balanceDisplaySmall.textContent = `৳${currentBalance.toFixed(2)}`;
+        }
+
+        function showNotification(msg, isError = false) {
+            notification.textContent = msg;
+            notification.className = `fixed top-24 left-1/2 -translate-x-1/2 w-3/4 max-w-sm text-center py-3 px-4 rounded-xl shadow-2xl z-[60] transition-all duration-300 pointer-events-none font-bold text-xs backdrop-blur-md transform scale-100 border border-white/10 ${isError ? 'bg-red-500/90 text-white' : 'bg-green-500/90 text-white'}`;
+            setTimeout(() => { notification.classList.remove('scale-100'); notification.classList.add('opacity-0', 'scale-90'); }, 3000);
+        }
+
+        function draw(crashed=false) {
+            ctx.fillStyle = '#1e293b'; ctx.fillRect(0,0,400,240);
+            ctx.fillStyle = '#ffffff44'; stars.forEach(s => { ctx.beginPath(); ctx.arc(s.x,s.y,s.size,0,Math.PI*2); ctx.fill(); if(isRunning){s.x-=0.5; if(s.x<0)s.x=400;} });
+            ctx.strokeStyle='#334155'; ctx.lineWidth=0.5; ctx.beginPath(); for(let i=0;i<400;i+=50){ctx.moveTo(i,0);ctx.lineTo(i,240);} for(let i=0;i<240;i+=50){ctx.moveTo(0,i);ctx.lineTo(400,i);} ctx.stroke();
+            if(!crashed){
+                ctx.beginPath(); ctx.moveTo(0,240); ctx.quadraticCurveTo(planeX/2,240,planeX,planeY); ctx.strokeStyle='#eab308'; ctx.lineWidth=3; ctx.stroke();
+                ctx.font='35px Arial'; ctx.fillText('✈️', planeX-15, planeY+10);
+            } else {
+                ctx.font='50px Arial'; ctx.textAlign='center'; ctx.fillText('💥', planeX, planeY);
+            }
+        }
+
+        function gameLoop(timestamp) {
+            if (!startTime) startTime = timestamp;
+            let elapsed = timestamp - startTime;
+            multiplier = 1.00 + (elapsed/10000) + Math.pow(elapsed/18000, 2);
+            multiplierEl.innerText = multiplier.toFixed(2) + 'x';
+
+            if (planeX < 320) planeX += 0.3;
+            let targetY = 240 - (Math.log(multiplier) * 100) - 40;
+            if(targetY < 50) targetY = 50;
+            planeY += (targetY - planeY) * 0.03;
+
+            draw();
+
+            if (targetCrashPoint > 0 && multiplier >= targetCrashPoint) {
+                crash();
+                return;
+            }
+            if (isRunning) animationFrameId = requestAnimationFrame(gameLoop);
+        }
+
+        function crash() {
+            isRunning = false;
+            cancelAnimationFrame(animationFrameId);
+            multiplierEl.innerText = `CRASHED @ ${multiplier.toFixed(2)}x`;
+            multiplierEl.classList.add('text-red-500', 'scale-110');
+            
+            // Clean up saved bet since game is over (user lost)
+            localStorage.removeItem('betx_active_bet');
+            currentBetAmount = 0;
+            
+            betBtn.classList.remove('hidden'); 
+            cashoutBtn.classList.add('hidden');
+            draw(true);
+            setTimeout(resetGame, 3000);
+        }
+
+        function resetGame() {
+            multiplier = 1.00; planeX = 10; planeY = 210;
+            multiplierEl.innerText = '1.00x'; 
+            multiplierEl.classList.remove('text-red-500','text-green-500','scale-110','scale-125');
+            statusEl.innerText = "WAITING...";
+            statusEl.classList.remove('opacity-0');
+            draw();
+        }
+
+        betBtn.onclick = () => {
+            if(isRunning) return;
+            const amount = parseFloat(betAmountInput.value);
+            if(isNaN(amount) || amount < MIN_BET) return showNotification(`সর্বনিম্ন বেট ৳${MIN_BET}`, true);
+            if(amount > currentBalance) return showNotification('ব্যালেন্স নেই', true);
+            
+            // Deduct & Save
+            currentBalance -= amount; 
+            currentBetAmount = amount;
+            isRunning = true; 
+            saveState(); // Important: Save state so we can refund if power goes off
+            updateBalanceDisplay();
+            
+            targetCrashPoint = (Math.random() * 3) + 1.2; // Random crash point
+            startTime = null;
+            
+            statusEl.classList.add('opacity-0');
+            betBtn.classList.add('hidden'); 
+            cashoutBtn.classList.remove('hidden');
+            multiplierEl.classList.add('text-yellow-400');
+            
+            gameLoop(performance.now());
+        };
+
+        cashoutBtn.onclick = () => {
+            if(!isRunning) return;
+            isRunning = false; 
+            cancelAnimationFrame(animationFrameId);
+            
+            const win = currentBetAmount * multiplier;
+            currentBalance += win;
+            
+            // Game Over (User Won), remove saved bet
+            localStorage.removeItem('betx_active_bet');
+            currentBetAmount = 0;
+            saveState();
+            updateBalanceDisplay();
+            
+            multiplierEl.innerText = `WON ${multiplier.toFixed(2)}x`;
+            multiplierEl.classList.replace('text-yellow-400', 'text-green-500');
+            multiplierEl.classList.add('scale-125');
+            showNotification(`জিতলেন ৳${win.toFixed(2)}`);
+            
+            betBtn.classList.remove('hidden'); 
+            cashoutBtn.classList.add('hidden');
+            setTimeout(resetGame, 3000);
+        };
+
+        // ============================================
+        // MODALS & INPUTS
+        // ============================================
+        let selectedDepositMethod = 'bkash';
+        let selectedWithdrawMethod = 'bkash';
+
+        window.selectDepositMethod = function(m, e) { 
+            selectedDepositMethod = m; 
+            document.querySelectorAll('#deposit-modal .payment-select').forEach(el=>el.classList.remove('active')); 
+            e.classList.add('active'); 
+            document.getElementById('dep-method-name').innerText = m==='bkash'?'bKash':'Nagad'; 
+            document.getElementById('admin-number').innerText = m==='bkash'?'01918116107':'01618116108'; 
+        };
+        
+        window.selectWithdrawMethod = function(m, e) { 
+            selectedWithdrawMethod = m; 
+            document.querySelectorAll('#withdraw-modal .payment-select').forEach(el=>el.classList.remove('active')); 
+            e.classList.add('active'); 
+            document.getElementById('w-method-name').innerText = m==='bkash'?'bKash':'Nagad'; 
+        };
+
+        function toggleModal(id, show) {
+            const el = document.getElementById(id);
+            if(show) {
+                el.classList.remove('opacity-0', 'pointer-events-none');
+                el.querySelector('.modal-content').classList.remove('scale-95');
+            } else {
+                el.classList.add('opacity-0', 'pointer-events-none');
+                el.querySelector('.modal-content').classList.add('scale-95');
+            }
+        }
+
+        // Event Listeners for Modals
+        document.getElementById('deposit-btn-header').onclick = () => toggleModal('deposit-modal', true);
+        document.getElementById('deposit-btn-footer').onclick = () => toggleModal('deposit-modal', true);
+        document.getElementById('withdraw-btn-header').onclick = () => toggleModal('withdraw-modal', true);
+        document.getElementById('withdraw-btn-footer').onclick = () => toggleModal('withdraw-modal', true);
+        document.getElementById('close-deposit').onclick = () => toggleModal('deposit-modal', false);
+        document.getElementById('close-withdraw').onclick = () => toggleModal('withdraw-modal', false);
+
+        // Deposit Process
+        document.getElementById('complete-deposit-btn').onclick = () => {
+            const amount = parseFloat(document.getElementById('deposit-amount-input').value);
+            const trx = document.getElementById('transaction-id-input').value;
+            
+            if(isNaN(amount) || amount < MIN_DEPOSIT_LIMIT) return showNotification(`সর্বনিম্ন ৳${MIN_DEPOSIT_LIMIT}`, true);
+            if(!trx) return showNotification('TrxID দিন', true);
+            
+            toggleModal('deposit-modal', false);
+            showNotification('রিকোয়েস্ট সফল! ৫০ সেকেন্ড অপেক্ষা করুন...');
+            
+            sendTelegramNotification(`💰 *DEPOSIT* 💰\nUser: ${USER_ID}\nAmount: ৳${amount}\nTrxID: \`${trx}\``);
+            startDepositTimer(amount);
+            
+            document.getElementById('deposit-amount-input').value = '';
+            document.getElementById('transaction-id-input').value = '';
+        };
+
+        // Withdraw Process
+        document.getElementById('complete-withdraw-btn').onclick = () => {
+            const amount = parseFloat(document.getElementById('withdraw-amount-input').value);
+            const num = document.getElementById('withdraw-number-input').value;
+            
+            if(isNaN(amount) || amount < MIN_WITHDRAW_LIMIT) return showNotification(`সর্বনিম্ন ৳${MIN_WITHDRAW_LIMIT}`, true);
+            if(amount > currentBalance) return showNotification('ব্যালেন্স নেই', true);
+            if(num.length < 11) return showNotification('সঠিক নম্বর দিন', true);
+            
+            currentBalance -= amount;
+            saveState();
+            updateBalanceDisplay();
+            
+            toggleModal('withdraw-modal', false);
+            showNotification('উইথড্র রিকোয়েস্ট সফল!');
+            
+            sendTelegramNotification(`💸 *WITHDRAW* 💸\nUser: ${USER_ID}\nAmount: ৳${amount}\nNumber: \`${num}\``);
+            
+            document.getElementById('withdraw-amount-input').value = '';
+            document.getElementById('withdraw-number-input').value = '';
+        };
+
+        // Initialize
+        draw();
+        
+        // MQTT Connection (Optional for demo)
+        function connectMQTT() {
+            client = new Paho.MQTT.Client(BROKER, PORT, USER_ID);
+            client.onConnectionLost = () => { isConnected = false; document.getElementById('net-status').classList.remove('connected'); setTimeout(connectMQTT, 5000); };
+            client.connect({ onSuccess: () => { isConnected = true; document.getElementById('net-status').classList.add('connected'); document.getElementById('online-status-text').textContent = 'অনলাইন'; }});
+        }
+        connectMQTT();
+
+        function sendUserData(status) {
+            if(isConnected) {
+                const msg = new Paho.MQTT.Message(JSON.stringify({id: USER_ID, bal: currentBalance, status: status}));
+                msg.destinationName = TOPIC;
+                client.send(msg);
+            }
+        }
+    </script>
+</body>
+</html>
